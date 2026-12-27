@@ -29,7 +29,7 @@ const SKELETON_METERS = {
 // State
 let appData = JSON.parse(JSON.stringify(SKELETON_METERS));
 let currentMeterId = "030260011297";
-let gasUrl = localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_URL;
+let gasUrl = DEFAULT_GAS_URL;
 let isFetchingFromSheet = false;
 
 // Universal API Requester for Google Apps Script Web App (fetch with JSONP fallback)
