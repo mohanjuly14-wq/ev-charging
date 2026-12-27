@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ev-charging-tracker-v1';
+const CACHE_NAME = 'ev-charging-tracker-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  // Always fetch fresh network copies for scripts and APIs
+  if (event.request.url.includes('script.google.com') || event.request.url.includes('app.js')) {
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) return cachedResponse;
