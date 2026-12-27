@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ev-charging-tracker-v6';
+const CACHE_NAME = 'ev-charging-tracker-v9';
 const ASSETS = [
   './',
   './index.html',

@@ -32,6 +32,14 @@ let currentMeterId = "030260011297";
 let gasUrl = DEFAULT_GAS_URL;
 let isFetchingFromSheet = false;
 
+// Clear any old stored URL from previous revisions
+try {
+  const stored = localStorage.getItem(GAS_URL_KEY);
+  if (stored && !stored.includes("AKfycbxjxAN59IDArzydX9ETfG3M3cZeZWyI-gE_H1FrWYcdHXS5Nga38-3odVu6F6Vlc05YnA")) {
+    localStorage.removeItem(GAS_URL_KEY);
+  }
+} catch(e) {}
+
 // Universal API Requester for Google Apps Script Web App
 async function apiCall(params) {
   if (!gasUrl) throw new Error('No Web App URL configured');
