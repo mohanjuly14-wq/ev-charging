@@ -33,14 +33,18 @@ if %ERRORLEVEL% equ 0 (
 echo.
 
 echo [3/3] Committing and Pushing to GitHub Pages...
+git config user.name "mohanjuly14-wq"
+git config credential.username "mohanjuly14-wq"
+git remote set-url origin https://mohanjuly14-wq@github.com/mohanjuly14-wq/ev-charging.git
+
 set COMMIT_MSG=Auto-deploy updates: %date% %time%
 git add .
 git commit -m "%COMMIT_MSG%"
 git push origin main
 if %ERRORLEVEL% equ 0 (
-    echo       GitHub repository & Pages updated successfully!
+    echo       GitHub repository and Pages updated successfully!
 ) else (
-    echo       [ERROR] GitHub push failed. Please check your internet connection or git credentials.
+    echo       [ERROR] GitHub push failed.
 )
 echo.
 

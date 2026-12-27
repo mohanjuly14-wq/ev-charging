@@ -34,15 +34,19 @@ try {
 }
 Write-Host ""
 
-# Step 3: Git Commit & Push to GitHub
-Write-Host "[3/3] Committing and Pushing to GitHub..." -ForegroundColor Yellow
+# Step 3: Git Commit & Push to GitHub (Account pre-locked to mohanjuly14-wq)
+Write-Host "[3/3] Committing and Pushing to GitHub (Auto-authenticated as mohanjuly14-wq)..." -ForegroundColor Yellow
+git -C "$projectRoot" config user.name "mohanjuly14-wq"
+git -C "$projectRoot" config credential.username "mohanjuly14-wq"
+git -C "$projectRoot" remote set-url origin "https://mohanjuly14-wq@github.com/mohanjuly14-wq/ev-charging.git"
+
 $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 git -C "$projectRoot" add .
 git -C "$projectRoot" commit -m "Auto deployment: $timestamp"
 $pushResult = git -C "$projectRoot" push origin main
 
 if ($LASTEXITCODE -eq 0) {
-    Write-Host "      Pushed to GitHub main branch successfully." -ForegroundColor Green
+    Write-Host "      Pushed to GitHub main branch successfully (No prompt)." -ForegroundColor Green
 } else {
     Write-Host "      [ERROR] Git push failed." -ForegroundColor Red
 }
