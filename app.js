@@ -3,7 +3,7 @@
  * Google Sheet is the single source of truth for all meter readings and archives.
  */
 
-const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V5';
+const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V7';
 const GAS_URL_KEY = 'EV_CHARGING_GAS_URL';
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxjxAN59IDArzydX9ETfG3M3cZeZWyI-gE_H1FrWYcdHXS5Nga38-3odVu6F6Vlc05YnA/exec";
 
@@ -32,16 +32,32 @@ let currentMeterId = "030260011297";
 let gasUrl = localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_URL;
 let isFetchingFromSheet = false;
 
-// Universal zero-CORS JSONP requester for Google Apps Script Web App
-function apiCall(params) {
-  return new Promise((resolve, reject) => {
-    if (!gasUrl) return reject(new Error('No Web App URL'));
+// Universal API Requester for Google Apps Script Web App (fetch with JSONP fallback)
+async function apiCall(params) {
+  if (!gasUrl) throw new Error('No Web App URL configured');
 
+  const query = new URLSearchParams({
+    ...params,
+    t: Date.now()
+  }).toString();
+  const targetUrl = `${gasUrl}?${query}`;
+
+  try {
+    const response = await fetch(targetUrl, { method: 'GET', redirect: 'follow' });
+    const data = await response.json();
+    if (data && data.status === 'ok') {
+      return data;
+    }
+  } catch (err) {
+    console.warn('Direct fetch failed, trying JSONP fallback...', err);
+  }
+
+  // JSONP Fallback
+  return new Promise((resolve, reject) => {
     const callbackName = 'gasCallback_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
     const script = document.createElement('script');
     
-    // Construct query parameters
-    const query = new URLSearchParams({
+    const jsonpQuery = new URLSearchParams({
       ...params,
       callback: callbackName,
       t: Date.now()
@@ -67,8 +83,8 @@ function apiCall(params) {
       }
     };
 
-    script.src = `${gasUrl}?${query}`;
-    script.onerror = function(err) {
+    script.src = `${gasUrl}?${jsonpQuery}`;
+    script.onerror = function() {
       cleanup();
       reject(new Error('Failed to load Google Sheet script'));
     };
@@ -129,7 +145,7 @@ function fetchDataFromGoogleSheet() {
     })
     .catch(err => {
       console.warn('Google Sheet fetch error:', err);
-      updateSyncStatus('offline', 'Offline Cached Mode (Click Sync to Retry)');
+      updateSyncStatus('offline', 'Offline Mode (Click Refresh to Retry)');
     })
     .finally(() => {
       isFetchingFromSheet = false;
@@ -328,7 +344,6 @@ function saveEntry(e) {
   closeModal('entryModal');
   showToast('Saving to Google Sheet...', 'info');
 
-  // Push directly to Google Sheets DB via zero-CORS API
   apiCall({
     action: 'save_entry',
     meterId: currentMeterId,
