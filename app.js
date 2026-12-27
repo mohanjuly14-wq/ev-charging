@@ -3,9 +3,9 @@
  * Google Sheet is the single source of truth for all meter readings and archives.
  */
 
-const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V4';
+const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V5';
 const GAS_URL_KEY = 'EV_CHARGING_GAS_URL';
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyKLFtuzOKqPtWmEFb4rSjk4xRBeoeXqytqszFsKbO-IKwcuI9z2p66ShsTVXfe_QLTDg/exec";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxjxAN59IDArzydX9ETfG3M3cZeZWyI-gE_H1FrWYcdHXS5Nga38-3odVu6F6Vlc05YnA/exec";
 
 // Fallback skeleton structure
 const SKELETON_METERS = {
