@@ -8,8 +8,7 @@
 const METERS = ["030260011297", "030260011960", "030260015442"];
 
 /**
- * Universal Spreadsheet Resolver:
- * Resolves active container sheet, or opens by SPREADSHEET_ID in script properties.
+ * Universal Spreadsheet Resolver
  */
 function getSpreadsheet() {
   let ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -27,15 +26,17 @@ function getSpreadsheet() {
 }
 
 /**
- * Handle GET Requests
+ * Handle GET Requests (supports JSON & JSONP for zero-CORS browser support)
  */
 function doGet(e) {
   try {
-    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "get_all_data";
+    const params = (e && e.parameter) ? e.parameter : {};
+    const action = params.action || "get_all_data";
+    const callback = params.callback || null;
     
     // Bind specific Google Sheet ID if passed
-    if (e && e.parameter && e.parameter.sheetId) {
-      let rawId = e.parameter.sheetId.trim();
+    if (params.sheetId) {
+      let rawId = params.sheetId.trim();
       if (rawId.indexOf("/d/") !== -1) {
         rawId = rawId.split("/d/")[1].split("/")[0];
       }
@@ -45,73 +46,73 @@ function doGet(e) {
 
     if (action === "ping") {
       const ss = getSpreadsheet();
-      return createJsonResponse({ 
+      return createUniversalResponse({ 
         status: "ok", 
         message: "EV Charging Apps Script Online", 
         sheetConnected: ss ? true : false,
-        sheetName: ss ? ss.getName() : "None (Run setupSpreadsheet)",
+        sheetName: ss ? ss.getName() : "None",
         sheetUrl: ss ? ss.getUrl() : null
-      });
+      }, callback);
     }
     
     if (action === "setup_sheet") {
       const ss = setupSpreadsheet();
-      return createJsonResponse({ 
+      return createUniversalResponse({ 
         status: "ok", 
         message: "Spreadsheet formatted and seeded successfully", 
         sheetUrl: ss.getUrl() 
-      });
+      }, callback);
     }
 
     if (action === "get_all_data") {
       const data = getAllMetersData();
-      return createJsonResponse({ status: "ok", meters: data });
+      return createUniversalResponse({ status: "ok", meters: data }, callback);
     }
 
     if (action === "save_entry") {
-      const meterId = e.parameter.meterId;
-      const entryJson = e.parameter.entry ? JSON.parse(e.parameter.entry) : null;
+      const meterId = params.meterId;
+      const entryJson = params.entry ? JSON.parse(params.entry) : null;
       if (meterId && entryJson) {
         saveEntryToSheet(meterId, entryJson);
         const data = getAllMetersData();
-        return createJsonResponse({ status: "ok", message: "Entry saved", meters: data });
+        return createUniversalResponse({ status: "ok", message: "Entry saved", meters: data }, callback);
       }
     }
 
     if (action === "delete_entry") {
-      const meterId = e.parameter.meterId;
-      const rowIndex = parseInt(e.parameter.rowIndex);
+      const meterId = params.meterId;
+      const rowIndex = parseInt(params.rowIndex);
       if (meterId && !isNaN(rowIndex)) {
         deleteEntryFromSheet(meterId, rowIndex);
         const data = getAllMetersData();
-        return createJsonResponse({ status: "ok", message: "Entry deleted", meters: data });
+        return createUniversalResponse({ status: "ok", message: "Entry deleted", meters: data }, callback);
       }
     }
 
     if (action === "archive_batch") {
-      const meterId = e.parameter.meterId;
-      const note = e.parameter.note || "Settlement";
+      const meterId = params.meterId;
+      const note = params.note || "Settlement";
       if (meterId) {
         archiveMeterEntriesFromSheet(meterId, note);
         const data = getAllMetersData();
-        return createJsonResponse({ status: "ok", message: "Entries archived", meters: data });
+        return createUniversalResponse({ status: "ok", message: "Entries archived", meters: data }, callback);
       }
     }
 
     if (action === "update_config") {
-      const meterId = e.parameter.meterId;
-      const configJson = e.parameter.config ? JSON.parse(e.parameter.config) : null;
+      const meterId = params.meterId;
+      const configJson = params.config ? JSON.parse(params.config) : null;
       if (meterId && configJson) {
         updateMeterConfig(meterId, configJson);
         const data = getAllMetersData();
-        return createJsonResponse({ status: "ok", message: "Config updated", meters: data });
+        return createUniversalResponse({ status: "ok", message: "Config updated", meters: data }, callback);
       }
     }
 
     const data = getAllMetersData();
-    return createJsonResponse({ status: "ok", meters: data });
+    return createUniversalResponse({ status: "ok", meters: data }, callback);
   } catch (err) {
-    return createJsonResponse({ status: "error", message: err.toString() });
+    return createUniversalResponse({ status: "error", message: err.toString() }, e && e.parameter && e.parameter.callback);
   }
 }
 
@@ -129,36 +130,44 @@ function doPost(e) {
     if (action === "save_entry") {
       saveEntryToSheet(postData.meterId, postData.entry);
       const data = getAllMetersData();
-      return createJsonResponse({ status: "ok", message: "Entry saved", meters: data });
+      return createUniversalResponse({ status: "ok", message: "Entry saved", meters: data });
     }
 
     if (action === "delete_entry") {
       deleteEntryFromSheet(postData.meterId, postData.rowIndex);
       const data = getAllMetersData();
-      return createJsonResponse({ status: "ok", message: "Entry deleted", meters: data });
+      return createUniversalResponse({ status: "ok", message: "Entry deleted", meters: data });
     }
 
     if (action === "archive_batch") {
       archiveMeterEntriesFromSheet(postData.meterId, postData.note);
       const data = getAllMetersData();
-      return createJsonResponse({ status: "ok", message: "Entries archived", meters: data });
+      return createUniversalResponse({ status: "ok", message: "Entries archived", meters: data });
     }
 
     if (action === "update_config") {
       updateMeterConfig(postData.meterId, postData.config);
       const data = getAllMetersData();
-      return createJsonResponse({ status: "ok", message: "Config updated", meters: data });
+      return createUniversalResponse({ status: "ok", message: "Config updated", meters: data });
     }
 
     const data = getAllMetersData();
-    return createJsonResponse({ status: "ok", meters: data });
+    return createUniversalResponse({ status: "ok", meters: data });
   } catch (err) {
-    return createJsonResponse({ status: "error", message: err.toString() });
+    return createUniversalResponse({ status: "error", message: err.toString() });
   }
 }
 
-function createJsonResponse(data) {
-  return ContentService.createTextOutput(JSON.stringify(data))
+/**
+ * Universal Response Creator (JSON or JSONP)
+ */
+function createUniversalResponse(data, callback) {
+  const jsonString = JSON.stringify(data);
+  if (callback) {
+    return ContentService.createTextOutput(callback + "(" + jsonString + ")")
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return ContentService.createTextOutput(jsonString)
     .setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -404,7 +413,6 @@ function setupSpreadsheet(optSheetId) {
   }
   if (!ss) ss = getSpreadsheet();
   if (!ss) {
-    // Automatically create a new Google Spreadsheet in Drive if not yet created
     ss = SpreadsheetApp.create("EV Charging Units Tracker");
     PropertiesService.getScriptProperties().setProperty("SPREADSHEET_ID", ss.getId());
   }
