@@ -104,11 +104,12 @@ const DEFAULT_METERS_DATA = {
 
 const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V1';
 const GAS_URL_KEY = 'EV_CHARGING_GAS_URL';
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbx3EGcx0rh-QhuUtAxbEhchNcHg1zDqwF7Nryma7f0pUAd9m2TxDBIQCWWltP5hIqV9Mg/exec";
 
 // State
 let appData = {};
 let currentMeterId = "030260011297";
-let gasUrl = localStorage.getItem(GAS_URL_KEY) || "";
+let gasUrl = localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_URL;
 
 // Initialize App
 function initApp() {
