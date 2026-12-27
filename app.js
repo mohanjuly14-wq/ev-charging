@@ -3,7 +3,7 @@
  * Google Sheet is the single source of truth for all meter readings and archives.
  */
 
-const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V7';
+const STORAGE_KEY = 'EV_CHARGING_APP_DATA_V8';
 const GAS_URL_KEY = 'EV_CHARGING_GAS_URL';
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxjxAN59IDArzydX9ETfG3M3cZeZWyI-gE_H1FrWYcdHXS5Nga38-3odVu6F6Vlc05YnA/exec";
 
@@ -32,7 +32,7 @@ let currentMeterId = "030260011297";
 let gasUrl = DEFAULT_GAS_URL;
 let isFetchingFromSheet = false;
 
-// Universal API Requester for Google Apps Script Web App (fetch with JSONP fallback)
+// Universal API Requester for Google Apps Script Web App
 async function apiCall(params) {
   if (!gasUrl) throw new Error('No Web App URL configured');
 
@@ -49,7 +49,7 @@ async function apiCall(params) {
       return data;
     }
   } catch (err) {
-    console.warn('Direct fetch failed, trying JSONP fallback...', err);
+    console.warn('Fetch fallback to JSONP...', err);
   }
 
   // JSONP Fallback
@@ -122,35 +122,33 @@ function saveCacheLocally() {
 /**
  * FETCH LIVE READINGS FROM GOOGLE SHEET (SOURCE DB)
  */
-function fetchDataFromGoogleSheet() {
+async function fetchDataFromGoogleSheet() {
   if (!gasUrl) {
-    updateSyncStatus('offline', 'Local Offline Mode (Add Script URL in Settings)');
+    updateSyncStatus('offline', 'Local Offline Mode');
     return;
   }
 
   isFetchingFromSheet = true;
   const syncIcon = document.getElementById('syncIcon');
   if (syncIcon) syncIcon.classList.add('fa-spin');
-  updateSyncStatus('syncing', 'Fetching live readings from Google Sheets...');
+  updateSyncStatus('syncing', 'Connecting to Google Sheets DB...');
 
-  apiCall({ action: 'get_all_data' })
-    .then(data => {
-      if (data && data.meters) {
-        appData = data.meters;
-        saveCacheLocally();
-        renderApp();
-        updateSyncStatus('online', 'Live Data from Google Sheet');
-        showToast('Google Sheet data refreshed');
-      }
-    })
-    .catch(err => {
-      console.warn('Google Sheet fetch error:', err);
-      updateSyncStatus('offline', 'Offline Mode (Click Refresh to Retry)');
-    })
-    .finally(() => {
-      isFetchingFromSheet = false;
-      if (syncIcon) syncIcon.classList.remove('fa-spin');
-    });
+  try {
+    const data = await apiCall({ action: 'get_all_data' });
+    if (data && data.meters) {
+      appData = data.meters;
+      saveCacheLocally();
+      renderApp();
+      updateSyncStatus('online', 'Live Data from Google Sheet');
+      showToast('Live Google Sheet data loaded');
+    }
+  } catch (err) {
+    console.warn('Google Sheet fetch error:', err);
+    updateSyncStatus('offline', 'Offline Mode (Click Refresh to Retry)');
+  } finally {
+    isFetchingFromSheet = false;
+    if (syncIcon) syncIcon.classList.remove('fa-spin');
+  }
 }
 
 // Compute live formulas for preview & validation
@@ -309,7 +307,7 @@ function calculateLivePreview() {
 }
 
 // Save Entry to Google Sheets DB
-function saveEntry(e) {
+async function saveEntry(e) {
   e.preventDefault();
   const date = document.getElementById('inputDate').value;
   const charger = document.getElementById('inputCharger').value;
@@ -344,49 +342,47 @@ function saveEntry(e) {
   closeModal('entryModal');
   showToast('Saving to Google Sheet...', 'info');
 
-  apiCall({
-    action: 'save_entry',
-    meterId: currentMeterId,
-    entry: JSON.stringify(entryObj)
-  })
-    .then(data => {
-      if (data && data.meters) {
-        appData = data.meters;
-        saveCacheLocally();
-        renderApp();
-      }
-      showToast('Saved directly to Google Sheet!');
-    })
-    .catch(err => {
-      console.error('Save to sheet error', err);
-      showToast('Saved locally, sync when online');
+  try {
+    const data = await apiCall({
+      action: 'save_entry',
+      meterId: currentMeterId,
+      entry: JSON.stringify(entryObj)
     });
+    if (data && data.meters) {
+      appData = data.meters;
+      saveCacheLocally();
+      renderApp();
+    }
+    showToast('Saved directly to Google Sheet!');
+  } catch (err) {
+    console.error('Save error', err);
+    showToast('Saved locally, will sync when online');
+  }
 }
 
 // Delete Entry from Google Sheets DB
-function deleteEntry(index) {
+async function deleteEntry(index) {
   if (confirm('Are you sure you want to delete this charging log entry from Google Sheet?')) {
     appData[currentMeterId].entries.splice(index, 1);
     saveCacheLocally();
     renderApp();
     showToast('Deleting from Google Sheet...', 'info');
 
-    apiCall({
-      action: 'delete_entry',
-      meterId: currentMeterId,
-      rowIndex: index
-    })
-      .then(data => {
-        if (data && data.meters) {
-          appData = data.meters;
-          saveCacheLocally();
-          renderApp();
-        }
-        showToast('Entry deleted from Google Sheet');
-      })
-      .catch(err => {
-        console.error('Delete error', err);
+    try {
+      const data = await apiCall({
+        action: 'delete_entry',
+        meterId: currentMeterId,
+        rowIndex: index
       });
+      if (data && data.meters) {
+        appData = data.meters;
+        saveCacheLocally();
+        renderApp();
+      }
+      showToast('Entry deleted from Google Sheet');
+    } catch (err) {
+      console.error('Delete error', err);
+    }
   }
 }
 
@@ -411,7 +407,7 @@ function openArchiveModal() {
   openModal('archiveModal');
 }
 
-function performArchive() {
+async function performArchive() {
   const meter = appData[currentMeterId];
   if (!meter || !meter.entries || meter.entries.length === 0) return;
 
@@ -424,22 +420,21 @@ function performArchive() {
   closeModal('archiveModal');
   showToast('Archiving entries in Google Sheet...', 'info');
 
-  apiCall({
-    action: 'archive_batch',
-    meterId: currentMeterId,
-    note: note
-  })
-    .then(data => {
-      if (data && data.meters) {
-        appData = data.meters;
-        saveCacheLocally();
-        renderApp();
-      }
-      showToast('Successfully archived in Google Sheet!');
-    })
-    .catch(err => {
-      console.error('Archive error:', err);
+  try {
+    const data = await apiCall({
+      action: 'archive_batch',
+      meterId: currentMeterId,
+      note: note
     });
+    if (data && data.meters) {
+      appData = data.meters;
+      saveCacheLocally();
+      renderApp();
+    }
+    showToast('Successfully archived in Google Sheet!');
+  } catch (err) {
+    console.error('Archive error:', err);
+  }
 }
 
 // History / Archived Batches
@@ -483,7 +478,7 @@ function openConfigModal() {
   openModal('configModal');
 }
 
-function saveConfig(e) {
+async function saveConfig(e) {
   e.preventDefault();
   const batteryCapacity = parseFloat(document.getElementById('cfgBatteryCap').value);
   const homeEfficiency = parseFloat(document.getElementById('cfgHomeEff').value);
@@ -498,19 +493,21 @@ function saveConfig(e) {
   closeModal('configModal');
   showToast('Updating config in Google Sheet...', 'info');
 
-  apiCall({
-    action: 'update_config',
-    meterId: currentMeterId,
-    config: JSON.stringify(cfg)
-  })
-    .then(data => {
-      if (data && data.meters) {
-        appData = data.meters;
-        saveCacheLocally();
-        renderApp();
-      }
-      showToast('Parameters updated in Google Sheet!');
+  try {
+    const data = await apiCall({
+      action: 'update_config',
+      meterId: currentMeterId,
+      config: JSON.stringify(cfg)
     });
+    if (data && data.meters) {
+      appData = data.meters;
+      saveCacheLocally();
+      renderApp();
+    }
+    showToast('Parameters updated in Google Sheet!');
+  } catch (err) {
+    console.error('Config update error', err);
+  }
 }
 
 // Export CSV
