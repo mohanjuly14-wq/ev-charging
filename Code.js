@@ -8,16 +8,61 @@
 const METERS = ["030260011297", "030260011960", "030260015442"];
 
 /**
- * Handle GET Requests (Primary API for fetching live readings from Google Sheets)
+ * Universal Spreadsheet Resolver:
+ * Resolves active container sheet, or opens by SPREADSHEET_ID in script properties.
+ */
+function getSpreadsheet() {
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    const propId = PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID");
+    if (propId) {
+      try {
+        ss = SpreadsheetApp.openById(propId);
+      } catch (e) {
+        console.warn("Could not open sheet by ID:", propId, e);
+      }
+    }
+  }
+  return ss;
+}
+
+/**
+ * Handle GET Requests
  */
 function doGet(e) {
   try {
     const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "get_all_data";
     
+    // Bind specific Google Sheet ID if passed
+    if (e && e.parameter && e.parameter.sheetId) {
+      let rawId = e.parameter.sheetId.trim();
+      if (rawId.indexOf("/d/") !== -1) {
+        rawId = rawId.split("/d/")[1].split("/")[0];
+      }
+      PropertiesService.getScriptProperties().setProperty("SPREADSHEET_ID", rawId);
+      setupSpreadsheet(rawId);
+    }
+
     if (action === "ping") {
-      return createJsonResponse({ status: "ok", message: "EV Charging Apps Script Online", timestamp: new Date() });
+      const ss = getSpreadsheet();
+      return createJsonResponse({ 
+        status: "ok", 
+        message: "EV Charging Apps Script Online", 
+        sheetConnected: ss ? true : false,
+        sheetName: ss ? ss.getName() : "None (Run setupSpreadsheet)",
+        sheetUrl: ss ? ss.getUrl() : null
+      });
     }
     
+    if (action === "setup_sheet") {
+      const ss = setupSpreadsheet();
+      return createJsonResponse({ 
+        status: "ok", 
+        message: "Spreadsheet formatted and seeded successfully", 
+        sheetUrl: ss.getUrl() 
+      });
+    }
+
     if (action === "get_all_data") {
       const data = getAllMetersData();
       return createJsonResponse({ status: "ok", meters: data });
@@ -63,7 +108,6 @@ function doGet(e) {
       }
     }
 
-    // Default: Return all meters data from Sheet
     const data = getAllMetersData();
     return createJsonResponse({ status: "ok", meters: data });
   } catch (err) {
@@ -122,7 +166,7 @@ function createJsonResponse(data) {
  * READ ALL DATA DIRECTLY FROM GOOGLE SHEETS
  */
 function getAllMetersData() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getSpreadsheet() || setupSpreadsheet();
   const result = {};
 
   METERS.forEach(meterId => {
@@ -186,7 +230,6 @@ function getAllMetersData() {
       });
     }
 
-    // Get archives from Archive Sheet for this meter
     const archives = getArchivesForMeter(ss, meterId);
 
     result[meterId] = {
@@ -204,7 +247,7 @@ function getAllMetersData() {
 }
 
 /**
- * Get archive logs for a specific meter from Archive tab
+ * Get archive logs from Archive tab
  */
 function getArchivesForMeter(ss, meterId) {
   const archSheet = ss.getSheetByName("Archive");
@@ -253,14 +296,13 @@ function getArchivesForMeter(ss, meterId) {
 }
 
 /**
- * Save / Append entry to specific meter sheet
+ * Save entry to meter sheet
  */
 function saveEntryToSheet(meterId, entry) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getSpreadsheet() || setupSpreadsheet();
   let sheet = ss.getSheetByName(meterId);
   if (!sheet) sheet = setupMeterSheet(ss, meterId);
 
-  // Find next empty row starting from row 7
   let targetRow = 7;
   while (sheet.getRange(targetRow, 1).getValue() !== "" && targetRow <= 500) {
     targetRow++;
@@ -284,7 +326,7 @@ function saveEntryToSheet(meterId, entry) {
  * Delete a specific entry row in the sheet
  */
 function deleteEntryFromSheet(meterId, rowIndex) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getSpreadsheet() || setupSpreadsheet();
   const sheet = ss.getSheetByName(meterId);
   if (!sheet) return;
   const targetRow = 7 + rowIndex;
@@ -297,7 +339,7 @@ function deleteEntryFromSheet(meterId, rowIndex) {
  * Archive active rows directly from the Google Sheet
  */
 function archiveMeterEntriesFromSheet(meterId, note) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getSpreadsheet() || setupSpreadsheet();
   const sheet = ss.getSheetByName(meterId);
   if (!sheet || sheet.getLastRow() < 7) return;
 
@@ -336,7 +378,6 @@ function archiveMeterEntriesFromSheet(meterId, note) {
     archSheet.getRange(archSheet.getLastRow() + 1, 1, rowsToAdd.length, 12).setValues(rowsToAdd);
   }
 
-  // Clear active rows from meter sheet (row 7 downwards)
   sheet.getRange(7, 1, Math.max(1, numRows), 9).clearContent();
 }
 
@@ -344,7 +385,7 @@ function archiveMeterEntriesFromSheet(meterId, note) {
  * Update meter configuration in Sheet
  */
 function updateMeterConfig(meterId, config) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getSpreadsheet() || setupSpreadsheet();
   const sheet = ss.getSheetByName(meterId);
   if (sheet) {
     if (config.batteryCapacity) sheet.getRange("B3").setValue(config.batteryCapacity);
@@ -356,9 +397,20 @@ function updateMeterConfig(meterId, config) {
 /**
  * Setup All 3 Sheets with exact Excel layout and formulas
  */
-function setupSpreadsheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+function setupSpreadsheet(optSheetId) {
+  let ss = null;
+  if (optSheetId) {
+    try { ss = SpreadsheetApp.openById(optSheetId); } catch(e){}
+  }
+  if (!ss) ss = getSpreadsheet();
+  if (!ss) {
+    // Automatically create a new Google Spreadsheet in Drive if not yet created
+    ss = SpreadsheetApp.create("EV Charging Units Tracker");
+    PropertiesService.getScriptProperties().setProperty("SPREADSHEET_ID", ss.getId());
+  }
+
   METERS.forEach(meterId => setupMeterSheet(ss, meterId));
+  return ss;
 }
 
 function setupMeterSheet(ss, meterId) {
@@ -398,7 +450,7 @@ function setupMeterSheet(ss, meterId) {
   ];
   sheet.getRange("A6:I6").setValues([headers]).setFontWeight("bold").setBackground("#1E293B").setFontColor("#F8FAFC");
 
-  // Seed initial rows
+  // Seed initial rows matching original Excel
   if (meterId === "030260011297") {
     saveEntryToSheet(meterId, { date: "2026-11-14", startPct: 80, endPct: 100, charger: "AC" });
   } else if (meterId === "030260015442") {
