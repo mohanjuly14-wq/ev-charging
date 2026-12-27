@@ -1,0 +1,17 @@
+{
+  "name": "EV Charging Units Tracker",
+  "short_name": "EV Charging",
+  "description": "EV Charging Log & Energy Units Calculator for multiple meters",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#00B050",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
