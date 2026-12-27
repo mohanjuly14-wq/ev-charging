@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * GOOGLE APPS SCRIPT FOR EV CHARGING UNITS TRACKER (PWA BACKEND)
+ * GOOGLE APPS SCRIPT FOR EV CHARGING UNITS TRACKER (SOURCE DATABASE)
  * Project Script ID: 1RVEk5K05i6zRiOkzUBRM4u8Lf-2S_YYe_1HjZRr7Bdr1VHubbc1R00nV
  * ============================================================================
  */
@@ -8,21 +8,67 @@
 const METERS = ["030260011297", "030260011960", "030260015442"];
 
 /**
- * Handle GET Requests
+ * Handle GET Requests (Primary API for fetching live readings from Google Sheets)
  */
 function doGet(e) {
-  const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "ping";
-  
-  if (action === "ping") {
-    return createJsonResponse({ status: "ok", message: "EV Charging Apps Script Online", timestamp: new Date() });
-  }
-  
-  if (action === "get_all_data") {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "get_all_data";
+    
+    if (action === "ping") {
+      return createJsonResponse({ status: "ok", message: "EV Charging Apps Script Online", timestamp: new Date() });
+    }
+    
+    if (action === "get_all_data") {
+      const data = getAllMetersData();
+      return createJsonResponse({ status: "ok", meters: data });
+    }
+
+    if (action === "save_entry") {
+      const meterId = e.parameter.meterId;
+      const entryJson = e.parameter.entry ? JSON.parse(e.parameter.entry) : null;
+      if (meterId && entryJson) {
+        saveEntryToSheet(meterId, entryJson);
+        const data = getAllMetersData();
+        return createJsonResponse({ status: "ok", message: "Entry saved", meters: data });
+      }
+    }
+
+    if (action === "delete_entry") {
+      const meterId = e.parameter.meterId;
+      const rowIndex = parseInt(e.parameter.rowIndex);
+      if (meterId && !isNaN(rowIndex)) {
+        deleteEntryFromSheet(meterId, rowIndex);
+        const data = getAllMetersData();
+        return createJsonResponse({ status: "ok", message: "Entry deleted", meters: data });
+      }
+    }
+
+    if (action === "archive_batch") {
+      const meterId = e.parameter.meterId;
+      const note = e.parameter.note || "Settlement";
+      if (meterId) {
+        archiveMeterEntriesFromSheet(meterId, note);
+        const data = getAllMetersData();
+        return createJsonResponse({ status: "ok", message: "Entries archived", meters: data });
+      }
+    }
+
+    if (action === "update_config") {
+      const meterId = e.parameter.meterId;
+      const configJson = e.parameter.config ? JSON.parse(e.parameter.config) : null;
+      if (meterId && configJson) {
+        updateMeterConfig(meterId, configJson);
+        const data = getAllMetersData();
+        return createJsonResponse({ status: "ok", message: "Config updated", meters: data });
+      }
+    }
+
+    // Default: Return all meters data from Sheet
     const data = getAllMetersData();
     return createJsonResponse({ status: "ok", meters: data });
+  } catch (err) {
+    return createJsonResponse({ status: "error", message: err.toString() });
   }
-
-  return createJsonResponse({ status: "error", message: "Unknown action" });
 }
 
 /**
@@ -36,27 +82,32 @@ function doPost(e) {
     }
     const action = postData.action || "";
 
-    if (action === "sync_full_state") {
-      syncFullState(postData.data);
-      return createJsonResponse({ status: "ok", message: "Full state synced" });
-    }
-
     if (action === "save_entry") {
       saveEntryToSheet(postData.meterId, postData.entry);
-      return createJsonResponse({ status: "ok", message: "Entry saved" });
+      const data = getAllMetersData();
+      return createJsonResponse({ status: "ok", message: "Entry saved", meters: data });
+    }
+
+    if (action === "delete_entry") {
+      deleteEntryFromSheet(postData.meterId, postData.rowIndex);
+      const data = getAllMetersData();
+      return createJsonResponse({ status: "ok", message: "Entry deleted", meters: data });
     }
 
     if (action === "archive_batch") {
-      archiveMeterEntries(postData.meterId, postData.batch);
-      return createJsonResponse({ status: "ok", message: "Entries archived" });
+      archiveMeterEntriesFromSheet(postData.meterId, postData.note);
+      const data = getAllMetersData();
+      return createJsonResponse({ status: "ok", message: "Entries archived", meters: data });
     }
 
     if (action === "update_config") {
       updateMeterConfig(postData.meterId, postData.config);
-      return createJsonResponse({ status: "ok", message: "Config updated" });
+      const data = getAllMetersData();
+      return createJsonResponse({ status: "ok", message: "Config updated", meters: data });
     }
 
-    return createJsonResponse({ status: "error", message: "Invalid action" });
+    const data = getAllMetersData();
+    return createJsonResponse({ status: "ok", meters: data });
   } catch (err) {
     return createJsonResponse({ status: "error", message: err.toString() });
   }
@@ -68,7 +119,7 @@ function createJsonResponse(data) {
 }
 
 /**
- * Get all meter data from sheets
+ * READ ALL DATA DIRECTLY FROM GOOGLE SHEETS
  */
 function getAllMetersData() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -80,37 +131,63 @@ function getAllMetersData() {
       sheet = setupMeterSheet(ss, meterId);
     }
 
-    const batteryCap = sheet.getRange("B3").getValue() || 69.2;
-    const homeEff = (sheet.getRange("D3").getValue() || 0.90) * 100;
-    const acEff = (sheet.getRange("F3").getValue() || 0.85) * 100;
+    const batteryCap = parseFloat(sheet.getRange("B3").getValue()) || 69.2;
+    const rawHomeEff = sheet.getRange("D3").getValue();
+    const homeEff = (typeof rawHomeEff === "number" && rawHomeEff <= 1) ? (rawHomeEff * 100) : (parseFloat(rawHomeEff) || 90.0);
+    const rawAcEff = sheet.getRange("F3").getValue();
+    const acEff = (typeof rawAcEff === "number" && rawAcEff <= 1) ? (rawAcEff * 100) : (parseFloat(rawAcEff) || 85.0);
 
     const entries = [];
     const lastRow = sheet.getLastRow();
     if (lastRow >= 7) {
       const values = sheet.getRange(7, 1, lastRow - 6, 9).getValues();
-      values.forEach(row => {
-        if (row[0] && row[1] !== "") {
+      values.forEach((row, idx) => {
+        if (row[0] || (row[1] !== "" && row[1] !== null && row[1] !== undefined)) {
           const rawDate = row[0];
           let dateStr = "";
           if (rawDate instanceof Date) {
-            dateStr = Utilities.formatDate(rawDate, Session.getScriptTimeZone(), "yyyy-MM-dd");
-          } else {
+            dateStr = Utilities.formatDate(rawDate, Session.getScriptTimeZone() || "GMT", "yyyy-MM-dd");
+          } else if (rawDate) {
             dateStr = String(rawDate);
+          } else {
+            dateStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "GMT", "yyyy-MM-dd");
           }
+
+          const rawStart = row[1];
+          const startPct = (typeof rawStart === "number" && rawStart <= 1 && rawStart > 0) ? (rawStart * 100) : (parseFloat(rawStart) || 0);
+
+          const rawEnd = row[2];
+          const endPct = (typeof rawEnd === "number" && rawEnd <= 1 && rawEnd > 0) ? (rawEnd * 100) : (parseFloat(rawEnd) || 0);
+
+          const charger = String(row[3] || "AC").trim();
+
+          const rawPctAdded = row[4];
+          const pctAdded = (typeof rawPctAdded === "number" && rawPctAdded <= 1) ? rawPctAdded : ((endPct - startPct) / 100);
+
+          const netBattery = parseFloat(row[5]) || (pctAdded * batteryCap);
+          const rawEff = row[6];
+          const efficiency = (typeof rawEff === "number" && rawEff <= 1) ? rawEff : (charger.toUpperCase() === "HOME" ? homeEff / 100 : acEff / 100);
+          const heatWastage = parseFloat(row[7]) || 0;
+          const unitsConsumed = parseFloat(row[8]) || (efficiency > 0 ? (netBattery / efficiency) : 0);
+
           entries.push({
+            sheetRow: 7 + idx,
             date: dateStr,
-            startPct: parseFloat(row[1]) * (row[1] <= 1 ? 100 : 1),
-            endPct: parseFloat(row[2]) * (row[2] <= 1 ? 100 : 1),
-            charger: row[3] || "AC",
-            pctAdded: parseFloat(row[4]) || 0,
-            netBattery: parseFloat(row[5]) || 0,
-            efficiency: parseFloat(row[6]) || 0.85,
-            heatWastage: parseFloat(row[7]) || 0,
-            unitsConsumed: parseFloat(row[8]) || 0
+            startPct: startPct,
+            endPct: endPct,
+            charger: charger,
+            pctAdded: pctAdded,
+            netBattery: netBattery,
+            efficiency: efficiency,
+            heatWastage: heatWastage,
+            unitsConsumed: unitsConsumed
           });
         }
       });
     }
+
+    // Get archives from Archive Sheet for this meter
+    const archives = getArchivesForMeter(ss, meterId);
 
     result[meterId] = {
       config: {
@@ -119,11 +196,60 @@ function getAllMetersData() {
         acEfficiency: acEff
       },
       entries: entries,
-      archives: []
+      archives: archives
     };
   });
 
   return result;
+}
+
+/**
+ * Get archive logs for a specific meter from Archive tab
+ */
+function getArchivesForMeter(ss, meterId) {
+  const archSheet = ss.getSheetByName("Archive");
+  if (!archSheet || archSheet.getLastRow() < 2) return [];
+
+  const values = archSheet.getRange(2, 1, archSheet.getLastRow() - 1, 12).getValues();
+  const archivesMap = {};
+
+  values.forEach(row => {
+    const rowMeter = String(row[1]).trim();
+    if (rowMeter === meterId) {
+      const batchId = String(row[0]) + "_" + String(row[2]);
+      if (!archivesMap[batchId]) {
+        archivesMap[batchId] = {
+          id: batchId,
+          meterId: meterId,
+          timestamp: row[0],
+          note: row[2] || "Archived Settlement",
+          totalNet: 0,
+          totalWasted: 0,
+          totalUnits: 0,
+          entries: []
+        };
+      }
+      const net = parseFloat(row[8]) || 0;
+      const wasted = parseFloat(row[10]) || 0;
+      const units = parseFloat(row[11]) || 0;
+      archivesMap[batchId].totalNet += net;
+      archivesMap[batchId].totalWasted += wasted;
+      archivesMap[batchId].totalUnits += units;
+      archivesMap[batchId].entries.push({
+        date: String(row[3]),
+        startPct: (parseFloat(row[4]) || 0) * (row[4] <= 1 ? 100 : 1),
+        endPct: (parseFloat(row[5]) || 0) * (row[5] <= 1 ? 100 : 1),
+        charger: row[6],
+        pctAdded: parseFloat(row[7]) || 0,
+        netBattery: net,
+        efficiency: parseFloat(row[9]) || 0.85,
+        heatWastage: wasted,
+        unitsConsumed: units
+      });
+    }
+  });
+
+  return Object.values(archivesMap).reverse();
 }
 
 /**
@@ -136,7 +262,7 @@ function saveEntryToSheet(meterId, entry) {
 
   // Find next empty row starting from row 7
   let targetRow = 7;
-  while (sheet.getRange(targetRow, 1).getValue() !== "" && targetRow <= 200) {
+  while (sheet.getRange(targetRow, 1).getValue() !== "" && targetRow <= 500) {
     targetRow++;
   }
 
@@ -155,10 +281,26 @@ function saveEntryToSheet(meterId, entry) {
 }
 
 /**
- * Archive active rows for a meter to the Archive sheet
+ * Delete a specific entry row in the sheet
  */
-function archiveMeterEntries(meterId, batch) {
+function deleteEntryFromSheet(meterId, rowIndex) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(meterId);
+  if (!sheet) return;
+  const targetRow = 7 + rowIndex;
+  if (targetRow <= sheet.getLastRow()) {
+    sheet.deleteRow(targetRow);
+  }
+}
+
+/**
+ * Archive active rows directly from the Google Sheet
+ */
+function archiveMeterEntriesFromSheet(meterId, note) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(meterId);
+  if (!sheet || sheet.getLastRow() < 7) return;
+
   let archSheet = ss.getSheetByName("Archive");
   if (!archSheet) {
     archSheet = ss.insertSheet("Archive");
@@ -166,35 +308,40 @@ function archiveMeterEntries(meterId, batch) {
     archSheet.getRange(1, 1, 1, 12).setFontWeight("bold").setBackground("#334155").setFontColor("#FFFFFF");
   }
 
-  // Append batch entries to Archive sheet
-  if (batch.entries && batch.entries.length > 0) {
-    const timestampStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss");
-    const rowsToAdd = batch.entries.map(e => [
-      timestampStr,
-      meterId,
-      batch.note || "Settlement",
-      e.date,
-      (e.startPct > 1 ? e.startPct / 100 : e.startPct),
-      (e.endPct > 1 ? e.endPct / 100 : e.endPct),
-      e.charger,
-      e.pctAdded,
-      e.netBattery,
-      e.efficiency,
-      e.heatWastage,
-      e.unitsConsumed
-    ]);
+  const numRows = sheet.getLastRow() - 6;
+  const values = sheet.getRange(7, 1, numRows, 9).getValues();
+  const timestampStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "GMT", "yyyy-MM-dd HH:mm:ss");
+
+  const rowsToAdd = [];
+  values.forEach(r => {
+    if (r[0] || r[1] !== "") {
+      rowsToAdd.push([
+        timestampStr,
+        meterId,
+        note || "Settlement",
+        r[0] instanceof Date ? Utilities.formatDate(r[0], Session.getScriptTimeZone() || "GMT", "yyyy-MM-dd") : String(r[0]),
+        r[1],
+        r[2],
+        r[3],
+        r[4],
+        r[5],
+        r[6],
+        r[7],
+        r[8]
+      ]);
+    }
+  });
+
+  if (rowsToAdd.length > 0) {
     archSheet.getRange(archSheet.getLastRow() + 1, 1, rowsToAdd.length, 12).setValues(rowsToAdd);
   }
 
-  // Clear active entries in the meter sheet (Row 7 to 100)
-  const meterSheet = ss.getSheetByName(meterId);
-  if (meterSheet && meterSheet.getLastRow() >= 7) {
-    meterSheet.getRange(7, 1, Math.max(1, meterSheet.getLastRow() - 6), 9).clearContent();
-  }
+  // Clear active rows from meter sheet (row 7 downwards)
+  sheet.getRange(7, 1, Math.max(1, numRows), 9).clearContent();
 }
 
 /**
- * Update meter configuration
+ * Update meter configuration in Sheet
  */
 function updateMeterConfig(meterId, config) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -204,36 +351,6 @@ function updateMeterConfig(meterId, config) {
     if (config.homeEfficiency) sheet.getRange("D3").setValue(config.homeEfficiency / 100);
     if (config.acEfficiency) sheet.getRange("F3").setValue(config.acEfficiency / 100);
   }
-}
-
-/**
- * Sync Full State from PWA
- */
-function syncFullState(metersData) {
-  if (!metersData) return;
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
-  Object.keys(metersData).forEach(meterId => {
-    let sheet = ss.getSheetByName(meterId);
-    if (!sheet) sheet = setupMeterSheet(ss, meterId);
-    
-    const mData = metersData[meterId];
-    if (mData.config) {
-      sheet.getRange("B3").setValue(mData.config.batteryCapacity);
-      sheet.getRange("D3").setValue(mData.config.homeEfficiency / 100);
-      sheet.getRange("F3").setValue(mData.config.acEfficiency / 100);
-    }
-    
-    // Clear old rows
-    if (sheet.getLastRow() >= 7) {
-      sheet.getRange(7, 1, Math.max(1, sheet.getLastRow() - 6), 9).clearContent();
-    }
-    
-    // Re-insert entries
-    if (mData.entries && mData.entries.length > 0) {
-      mData.entries.forEach(entry => saveEntryToSheet(meterId, entry));
-    }
-  });
 }
 
 /**
@@ -281,7 +398,7 @@ function setupMeterSheet(ss, meterId) {
   ];
   sheet.getRange("A6:I6").setValues([headers]).setFontWeight("bold").setBackground("#1E293B").setFontColor("#F8FAFC");
 
-  // Seed sample rows for Unit 1 and Unit 3
+  // Seed initial rows
   if (meterId === "030260011297") {
     saveEntryToSheet(meterId, { date: "2026-11-14", startPct: 80, endPct: 100, charger: "AC" });
   } else if (meterId === "030260015442") {
